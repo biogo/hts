@@ -491,12 +491,14 @@ func (bg *Reader) Seek(off Offset) error {
 					bg.control <- bg.current.NextBase()
 					bg.waiting <- dec
 				}
-				bg.Header = bg.current.header()
 				if bg.err != nil {
 					return bg.err
 				}
 			}
 		}
+		// The block may have come from the cache or from
+		// the readahead as well as from a decompression.
+		bg.Header = bg.current.header()
 	}
 
 	bg.err = bg.current.seek(int64(off.Block))

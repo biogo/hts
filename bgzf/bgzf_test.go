@@ -1244,6 +1244,94 @@ func TestSeekCacheReadahead(t *testing.T) {
 	}
 }
 
+func TestSeekHeader(t *testing.T) {
+	// Write three blocks of different compressed sizes, so that their
+	// headers differ in the BSIZE subfield of Extra.
+	var (
+		buf     bytes.Buffer
+		blocks  [][]byte
+		offsets []int64
+	)
+	w := NewWriter(&buf, 1)
+	for _, n := range []int{10, 1000, 100} {
+		var b bytes.Buffer
+		for i := 0; i < n; i++ {
+			fmt.Fprintf(&b, "%d,", i*i)
+		}
+		blocks = append(blocks, b.Bytes())
+		offsets = append(offsets, int64(buf.Len()))
+		_, err := w.Write(b.Bytes())
+		if err != nil {
+			t.Fatalf("unexpected error writing block: %v", err)
+		}
+		err = w.Flush()
+		if err == nil {
+			err = w.Wait()
+		}
+		if err != nil {
+			t.Fatalf("unexpected error flushing block: %v", err)
+		}
+	}
+	err := w.Close()
+	if err != nil {
+		t.Fatalf("unexpected error closing writer: %v", err)
+	}
+	data := buf.Bytes()
+	var extras [][]byte
+	for _, off := range offsets {
+		gz, err := gzip.NewReader(bytes.NewReader(data[off:]))
+		if err != nil {
+			t.Fatalf("unexpected error reading block header at %d: %v", off, err)
+		}
+		extras = append(extras, gz.Header.Extra)
+	}
+
+	for _, test := range []struct {
+		name  string
+		rd    int
+		cache bool
+	}{
+		{name: "synchronous", rd: 1},
+		{name: "synchronous with cache", rd: 1, cache: true},
+		{name: "readahead", rd: 4},
+	} {
+		for _, i := range []int{1, 0, 2} {
+			r, err := NewReader(bytes.NewReader(data), test.rd)
+			if err != nil {
+				t.Fatalf("%s: unexpected error creating reader: %v", test.name, err)
+			}
+			if test.cache {
+				// Hold every block in the cache.
+				r.SetCache(cache.NewLRU(len(offsets) + 1))
+				_, err = io.Copy(io.Discard, r)
+				if err != nil {
+					t.Fatalf("%s: unexpected error reading: %v", test.name, err)
+				}
+			} else if test.rd > 1 {
+				// Wait for readahead.
+				time.Sleep(10 * time.Millisecond)
+			}
+			err = r.Seek(Offset{File: offsets[i]})
+			if err != nil {
+				t.Fatalf("%s: unexpected error seeking to block %d: %v", test.name, i, err)
+			}
+			if !bytes.Equal(r.Header.Extra, extras[i]) {
+				t.Errorf("%s: unexpected header extra field after seeking to block %d: got:% x want:% x",
+					test.name, i, r.Header.Extra, extras[i])
+			}
+			got := make([]byte, len(blocks[i]))
+			_, err = io.ReadFull(r, got)
+			if err != nil {
+				t.Fatalf("%s: unexpected error reading block %d: %v", test.name, i, err)
+			}
+			if !bytes.Equal(got, blocks[i]) {
+				t.Errorf("%s: unexpected data in block %d", test.name, i)
+			}
+			r.Close()
+		}
+	}
+}
+
 func BenchmarkWrite(b *testing.B) {
 	bg := NewWriter(io.Discard, *conc)
 	block := bytes.Repeat([]byte("repeated"), 50)
