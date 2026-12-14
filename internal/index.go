@@ -126,25 +126,23 @@ found:
 		return errors.New("index: attempt to add record out of position sort order")
 	}
 	i.LastRecord = r.Start()
-	eiv := r.End() / TileWidth
-	if eiv == len(ref.Intervals) {
-		if eiv > biv {
-			panic("index: unexpected alignment length")
+	// eiv is the last tile overlapped by the record; End is exclusive.
+	// A record with no reference length is held to the tile it starts in.
+	eiv := (r.End() - 1) / TileWidth
+	if eiv < biv {
+		eiv = biv
+	}
+	// Give every tile overlapped by the record that does not have an offset
+	// yet the record's offset, as htslib does. Records are added in position
+	// order, so the tiles from biv up to len(ref.Intervals) have been set by
+	// earlier records, and tiles below biv that are not set yet are not
+	// overlapped by any record.
+	for iv := len(ref.Intervals); iv <= eiv; iv++ {
+		offset := c.Begin
+		if iv < biv {
+			offset = bgzf.Offset{}
 		}
-		ref.Intervals = append(ref.Intervals, c.Begin)
-	} else if eiv > len(ref.Intervals) {
-		intvs := make([]bgzf.Offset, eiv)
-		if len(ref.Intervals) > biv {
-			biv = len(ref.Intervals)
-		}
-		for iv, offset := range intvs[biv:eiv] {
-			if !isZero(offset) {
-				panic("index: unexpected non-zero offset")
-			}
-			intvs[iv+biv] = c.Begin
-		}
-		copy(intvs, ref.Intervals)
-		ref.Intervals = intvs
+		ref.Intervals = append(ref.Intervals, offset)
 	}
 
 	// Record index stats.

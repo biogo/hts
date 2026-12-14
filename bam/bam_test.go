@@ -2054,6 +2054,152 @@ func (s *S) TestAdd(c *check.C) {
 	}
 }
 
+type tileRecord struct {
+	pos   int
+	cigar string
+}
+
+// Tile n of the linear index covers [n*16384, (n+1)*16384); 16384 is
+// internal.TileWidth. Record positions below are given relative to the
+// tile boundaries.
+var addTilesTests = []struct {
+	name    string
+	records []tileRecord
+
+	// want holds, for each tile, the index of the record whose chunk
+	// begins the tile, or -1 for a tile without an offset.
+	want []int
+}{
+	{
+		name: "end in the tile after an indexed tile",
+		records: []tileRecord{
+			{pos: 99, cigar: "10M"},
+			{pos: 16384 - 5, cigar: "10M"},
+		},
+		want: []int{0, 1},
+	},
+	{
+		name: "end at a tile boundary",
+		records: []tileRecord{
+			{pos: 99, cigar: "10M"},
+			{pos: 16384 - 10, cigar: "10M"},
+			{pos: 16384, cigar: "10M"},
+		},
+		want: []int{0, 2},
+	},
+	{
+		name: "first record to reach several tiles",
+		records: []tileRecord{
+			{pos: 3*16384 + 100, cigar: "100M32700N100M"}, // Ends at 5*16384 + 232.
+			{pos: 5*16384 + 200, cigar: "50M"},
+		},
+		want: []int{-1, -1, -1, 0, 0, 0},
+	},
+	{
+		name: "tiles after a gap",
+		records: []tileRecord{
+			{pos: 100, cigar: "10M"},
+			{pos: 2*16384 + 100, cigar: "40000M"}, // Ends at 4*16384 + 7332.
+		},
+		want: []int{0, -1, 1, 1, 1},
+	},
+	{
+		name: "no reference length at a tile boundary",
+		records: []tileRecord{
+			{pos: 99, cigar: "10M"},
+			{pos: 16384, cigar: "10S"},
+		},
+		want: []int{0, 1},
+	},
+}
+
+func (s *S) TestAddTiles(c *check.C) {
+	ref, err := sam.NewReference("chr1", "", "", 1000000, nil, nil)
+	c.Assert(err, check.Equals, nil)
+	h, err := sam.NewHeader(nil, []*sam.Reference{ref})
+	c.Assert(err, check.Equals, nil)
+	h.SortOrder = sam.Coordinate
+
+	for _, test := range addTilesTests {
+		var recs []*sam.Record
+		for i, r := range test.records {
+			cigar, err := sam.ParseCigar([]byte(r.cigar))
+			c.Assert(err, check.Equals, nil)
+			_, n := cigar.Lengths()
+			rec, err := sam.NewRecord(fmt.Sprint("r", i), ref, nil, r.pos, -1, 0, 60, cigar, bytes.Repeat([]byte{'A'}, n), nil, nil)
+			c.Assert(err, check.Equals, nil)
+			recs = append(recs, rec)
+		}
+
+		// Check the tiles, with a chunk for each record.
+		var (
+			bai    Index
+			chunks []bgzf.Chunk
+		)
+		for i, r := range recs {
+			chunk := bgzf.Chunk{Begin: bgzf.Offset{File: int64(i + 1)}, End: bgzf.Offset{File: int64(i + 2)}}
+			chunks = append(chunks, chunk)
+			c.Assert(bai.Add(r, chunk), check.Equals, nil, check.Commentf("%s: record %d", test.name, i))
+		}
+		want := make([]bgzf.Offset, len(test.want))
+		for iv, i := range test.want {
+			if i >= 0 {
+				want[iv] = chunks[i].Begin
+			}
+		}
+		c.Check(bai.idx.Refs[0].Intervals, check.DeepEquals, want, check.Commentf("%s", test.name))
+
+		// Check that queries through the index of a BAM holding the
+		// records find the same records as a scan.
+		var buf bytes.Buffer
+		w, err := NewWriter(&buf, h, 1)
+		c.Assert(err, check.Equals, nil)
+		last := 0
+		for _, r := range recs {
+			c.Assert(w.Write(r), check.Equals, nil)
+			if r.End() > last {
+				last = r.End()
+			}
+		}
+		c.Assert(w.Close(), check.Equals, nil)
+		br, err := NewReader(bytes.NewReader(buf.Bytes()), 1)
+		c.Assert(err, check.Equals, nil)
+		bai = Index{}
+		for {
+			r, err := br.Read()
+			if err == io.EOF {
+				break
+			}
+			c.Assert(err, check.Equals, nil)
+			c.Assert(bai.Add(r, br.LastChunk()), check.Equals, nil)
+		}
+		for beg := 0; beg < last; beg += 512 {
+			end := beg + 256
+			var want []string
+			for _, r := range recs {
+				if r.Start() < end && r.End() > beg {
+					want = append(want, r.Name)
+				}
+			}
+			chunks, err := bai.Chunks(ref, beg, end)
+			c.Assert(err, check.Equals, nil)
+			var got []string
+			if len(chunks) != 0 {
+				it, err := NewIterator(br, chunks)
+				c.Assert(err, check.Equals, nil)
+				for it.Next() {
+					r := it.Record()
+					if r.Start() < end && r.End() > beg {
+						got = append(got, r.Name)
+					}
+				}
+				c.Assert(it.Close(), check.Equals, nil)
+			}
+			c.Check(got, check.DeepEquals, want, check.Commentf("%s: query [%d,%d)", test.name, beg, end))
+		}
+	}
+}
+
 var chunkMergeTests = []struct {
 	index func() *Index
 
