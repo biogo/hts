@@ -155,6 +155,43 @@ TTCATTAATCATTTGTACTGGATCTGTTCG
 			idx: nil,
 			err: errors.New("fai: unexpected long line at offset 83"),
 		},
+		{
+			// Blank lines before and between records, and a line of
+			// white space after the sequence of a record.
+			in: "\n" + `>FN654386.1
+TTTTTCAAAGACGTTAAGAGCATCAAACAGAATCATTTTGTTCTCGGATGAGAAGCTGAAAACGAGATTC
+TCGTGTTGCTTCTCGGTCATACCAAAGACC
+
+>FN654386.2
+GCGAACTGATGGTCAAGCACAGCTAGAACGTCTTCGTTTGAAGCTGGAGACGATTGCCGCGCAGGCAACT
+GCGAACTGATGGTCAAGCACAGCTAGAACGTCTTCGTTTGAAGCTGGAGACGATTGCCGCGCAGGCAACT
+` + " \t" + `
+>FN654386.3
+CTGAATTGAGCCGCGGGCGATTGATTCGTGTCGGCGCGTCAGGAGGAAGTTCAAGTCGGAATCTCGCGTT
+TTCATTAATCATTTGTACTGGATCTGTTCG
+
+`,
+			// Index validated against samtools faidx for this set of sequences.
+			idx: Index{
+				"FN654386.1": Record{Name: "FN654386.1", Length: 100, Start: 13, BasesPerLine: 70, BytesPerLine: 71},
+				"FN654386.2": Record{Name: "FN654386.2", Length: 140, Start: 128, BasesPerLine: 70, BytesPerLine: 71},
+				"FN654386.3": Record{Name: "FN654386.3", Length: 100, Start: 285, BasesPerLine: 70, BytesPerLine: 71},
+			},
+			err: nil,
+		},
+		{
+			// A blank line within the sequence of a record;
+			// samtools faidx rejects this too.
+			in: `>FN654386.1
+TTTTTCAAAGACGTTAAGAGCATCAAACAGAATCATTTTGTTCTCGGATGAGAAGCTGAAAACGAGATTC
+
+TCGTGTTGCTTCTCGGTCATACCAAAGACC
+>FN654386.2
+GCGAACTGATGGTCAAGCACAGCTAGAACGTCTTCGTTTGAAGCTGGAGACGATTGCCGCGCAGGCAACT
+`,
+			idx: nil,
+			err: errors.New("fai: unexpected short line before offset 84"),
+		},
 	} {
 		got, err := NewIndex(strings.NewReader(test.in))
 		if !reflect.DeepEqual(err, test.err) {
