@@ -76,6 +76,12 @@ func (bh *Header) DecodeBinary(r io.Reader) error {
 		return err
 	}
 	for _, r := range refs {
+		if _, ok := bh.seenRefs[r.name]; !ok && int(r.id) == len(bh.refs) {
+			// The reference is not in the header text. The binary
+			// reference list is what record reference IDs index,
+			// so add it with the ID given by its place in the list.
+			r.id = -1
+		}
 		err = bh.AddReference(r)
 		if err != nil {
 			return err

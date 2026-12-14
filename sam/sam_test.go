@@ -6,6 +6,7 @@ package sam
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"flag"
 	"fmt"
@@ -867,6 +868,73 @@ func (s *S) TestRenames(c *check.C) {
 
 	prog := NewProgram("prog", "", "", "", "")
 	c.Assert(prog.SetUID("new prog"), check.Equals, nil)
+}
+
+// binaryHeader returns a BAM header with the given text and a reference
+// list holding refs, in the format of SAMv1 section 4.2.
+func binaryHeader(text string, refs ...*Reference) []byte {
+	var buf bytes.Buffer
+	buf.Write(bamMagic[:])
+	binary.Write(&buf, binary.LittleEndian, int32(len(text)))
+	buf.WriteString(text)
+	binary.Write(&buf, binary.LittleEndian, int32(len(refs)))
+	for _, r := range refs {
+		binary.Write(&buf, binary.LittleEndian, int32(len(r.Name())+1))
+		buf.WriteString(r.Name())
+		buf.WriteByte(0)
+		binary.Write(&buf, binary.LittleEndian, int32(r.Len()))
+	}
+	return buf.Bytes()
+}
+
+func (s *S) TestDecodeBinaryRefs(c *check.C) {
+	chr1, err := NewReference("chr1", "", "", 1000, nil, nil)
+	c.Assert(err, check.Equals, nil)
+	chr2, err := NewReference("chr2", "", "", 500, nil, nil)
+	c.Assert(err, check.Equals, nil)
+	refs := []*Reference{chr1, chr2}
+
+	for _, test := range []struct {
+		text string
+		want []string
+	}{
+		{
+			text: "",
+			want: []string{"@SQ\tSN:chr1\tLN:1000", "@SQ\tSN:chr2\tLN:500"},
+		},
+		{
+			text: "@HD\tVN:1.6\n",
+			want: []string{"@SQ\tSN:chr1\tLN:1000", "@SQ\tSN:chr2\tLN:500"},
+		},
+		{
+			text: "@CO\tno @SQ lines\n",
+			want: []string{"@SQ\tSN:chr1\tLN:1000", "@SQ\tSN:chr2\tLN:500"},
+		},
+		{
+			text: "@SQ\tSN:chr1\tLN:1000\tSP:human\n",
+			want: []string{"@SQ\tSN:chr1\tLN:1000\tSP:human", "@SQ\tSN:chr2\tLN:500"},
+		},
+		{
+			text: "@SQ\tSN:chr1\tLN:1000\tSP:human\n@SQ\tSN:chr2\tLN:500\n",
+			want: []string{"@SQ\tSN:chr1\tLN:1000\tSP:human", "@SQ\tSN:chr2\tLN:500"},
+		},
+	} {
+		var h Header
+		err := h.DecodeBinary(bytes.NewReader(binaryHeader(test.text, refs...)))
+		c.Assert(err, check.Equals, nil, check.Commentf("%q", test.text))
+		var got []string
+		for i, r := range h.Refs() {
+			c.Check(r.ID(), check.Equals, i, check.Commentf("%q", test.text))
+			got = append(got, r.String())
+		}
+		c.Check(got, check.DeepEquals, test.want, check.Commentf("%q", test.text))
+	}
+
+	// A reference in the text before one missing from it would take
+	// the ID of the missing one.
+	var h Header
+	err = h.DecodeBinary(bytes.NewReader(binaryHeader("@SQ\tSN:chr2\tLN:500\n", refs...)))
+	c.Check(err, check.NotNil)
 }
 
 func (s *S) TestSort(c *check.C) {
