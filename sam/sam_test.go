@@ -362,6 +362,31 @@ func (s *S) TestEnd(c *check.C) {
 	}
 }
 
+func (s *S) TestBin(c *check.C) {
+	ref, err := NewReference("ref", "", "", 10000000, nil, nil)
+	c.Assert(err, check.Equals, nil)
+	h, err := NewHeader(nil, []*Reference{ref})
+	c.Assert(err, check.Equals, nil)
+
+	// Bins written by samtools 1.25 for these records in BAM.
+	for _, test := range []struct {
+		sam string
+		bin int
+	}{
+		{sam: "r001\t77\t*\t0\t0\t*\t*\t0\t0\tA\t*", bin: 4680},
+		{sam: "r002\t125\tref\t6716370\t0\t*\t=\t6716370\t0\tA\t*", bin: 5090},
+		{sam: "r003\t77\tref\t16385\t0\t*\t=\t16385\t0\tA\t*", bin: 4682},
+		{sam: "r004\t4\tref\t16384\t0\t*\t*\t0\t0\tA\t*", bin: 4681},
+		{sam: "r005\t69\tref\t16385\t0\t*\t=\t16385\t0\tA\t*", bin: 4682},
+		{sam: "r006\t0\tref\t16380\t60\t10M\t*\t0\t0\tAAAAAAAAAA\t*", bin: 585},
+		{sam: "r007\t0\tref\t100\t60\t10M\t*\t0\t0\tAAAAAAAAAA\t*", bin: 4681},
+	} {
+		var r Record
+		c.Assert(r.UnmarshalSAM(h, []byte(test.sam)), check.Equals, nil)
+		c.Check(r.Bin(), check.Equals, test.bin, check.Commentf("%s", test.sam))
+	}
+}
+
 var cigarTests = []struct {
 	cigar  Cigar
 	length int
