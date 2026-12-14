@@ -7,6 +7,7 @@ package bam
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -323,7 +324,8 @@ var jumps = [256]int{
 }
 
 // parseAux examines the data of a SAM record's OPT fields,
-// returning a slice of sam.Aux that are backed by the original data.
+// returning a slice of sam.Aux that are backed by the original data,
+// except for H fields, which are decoded into new slices.
 func parseAux(aux []byte) ([]sam.Aux, error) {
 	if len(aux) == 0 {
 		return nil, nil
@@ -348,7 +350,15 @@ func parseAux(aux []byte) ([]sam.Aux, error) {
 				if j == -1 {
 					return nil, errors.New("bam: invalid zero terminated data: no zero")
 				}
-				aa = append(aa, sam.Aux(aux[i:i+j:i+j]))
+				a := sam.Aux(aux[i : i+j : i+j])
+				if t == 'H' {
+					var err error
+					a, err = decodeHexAux(a)
+					if err != nil {
+						return nil, err
+					}
+				}
+				aa = append(aa, a)
 				i += j + 1
 			case 'B':
 				length := binary.LittleEndian.Uint32(aux[i+4 : i+8])
@@ -364,6 +374,21 @@ func parseAux(aux []byte) ([]sam.Aux, error) {
 		}
 	}
 	return aa, nil
+}
+
+// decodeHexAux returns the H aux field a, which holds its value as hex
+// digits as BAM does, with the value held as bytes as sam.Aux does.
+func decodeHexAux(a sam.Aux) (sam.Aux, error) {
+	if len(a) < 3 {
+		return nil, errors.New("bam: invalid hex aux data")
+	}
+	h := make(sam.Aux, 3+hex.DecodedLen(len(a)-3))
+	copy(h, a[:3])
+	_, err := hex.Decode(h[3:], a[3:])
+	if err != nil {
+		return nil, fmt.Errorf("bam: invalid hex aux data: %w", err)
+	}
+	return h, nil
 }
 
 // buffer is light-weight read buffer.
@@ -490,14 +515,28 @@ func newBuffer(br *Reader) (*buffer, error) {
 	return b, nil
 }
 
+// hexDigits are the digits used for H aux values, upper case as
+// required by the SAM specification.
+const hexDigits = "0123456789ABCDEF"
+
 // buildAux constructs a single byte slice that represents a slice of sam.Aux.
 func buildAux(aa []sam.Aux) (aux []byte) {
 	for _, a := range aa {
 		// TODO: validate each 'a'
-		aux = append(aux, []byte(a)...)
 		switch a.Type() {
-		case 'Z', 'H':
+		case 'Z':
+			aux = append(aux, []byte(a)...)
 			aux = append(aux, 0)
+		case 'H':
+			// BAM holds the value of an H field as hex digits,
+			// while sam.Aux holds the bytes.
+			aux = append(aux, a[:3]...)
+			for _, b := range a[3:] {
+				aux = append(aux, hexDigits[b>>4], hexDigits[b&0xf])
+			}
+			aux = append(aux, 0)
+		default:
+			aux = append(aux, []byte(a)...)
 		}
 	}
 	return
