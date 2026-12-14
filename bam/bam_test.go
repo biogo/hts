@@ -432,6 +432,59 @@ func (s *S) TestSpecExamplesIterator(c *check.C) {
 	c.Assert(it.Error(), check.Equals, nil)
 }
 
+// BAM holds an H aux value like a Z value, as its hex digits followed by
+// a NUL (SAMv1 section 4.2.4); sam.Aux holds the bytes the digits encode.
+var hexAuxTests = []struct {
+	aux  sam.Aux
+	data string
+}{
+	{aux: mustAux(sam.NewAux(sam.NewTag("XH"), sam.Hex{0x1a, 0xe3, 0x01})), data: "XHH1AE301\x00"},
+	{aux: mustAux(sam.NewAux(sam.NewTag("XH"), sam.Hex{0x00, 0xff})), data: "XHH00FF\x00"},
+	{aux: mustAux(sam.NewAux(sam.NewTag("XH"), sam.Hex{})), data: "XHH\x00"},
+}
+
+func (s *S) TestHexAux(c *check.C) {
+	for _, test := range hexAuxTests {
+		c.Check(string(buildAux([]sam.Aux{test.aux})), check.Equals, test.data)
+		aux, err := parseAux([]byte(test.data))
+		c.Check(err, check.Equals, nil, check.Commentf("%q", test.data))
+		c.Check(aux, check.DeepEquals, []sam.Aux{test.aux}, check.Commentf("%q", test.data))
+	}
+
+	// Lower case hex digits are read.
+	aux, err := parseAux([]byte("XHH1ae301\x00"))
+	c.Check(err, check.Equals, nil)
+	c.Check(aux, check.DeepEquals, []sam.Aux{hexAuxTests[0].aux})
+
+	// An odd number of digits or data that are not hex digits are an error.
+	for _, data := range []string{"XHH1AE30\x00", "XHHXY\x00"} {
+		_, err := parseAux([]byte(data))
+		c.Check(err, check.NotNil, check.Commentf("%q", data))
+	}
+
+	// An H value holding a zero byte is followed by other fields.
+	ref, err := sam.NewReference("ref", "", "", 45, nil, nil)
+	c.Assert(err, check.Equals, nil)
+	h, err := sam.NewHeader(nil, []*sam.Reference{ref})
+	c.Assert(err, check.Equals, nil)
+	want := sam.AuxFields{
+		hexAuxTests[1].aux,
+		mustAux(sam.NewAux(sam.NewTag("NM"), 1)),
+	}
+	r, err := sam.NewRecord("r001", ref, nil, 8, -1, 0, 30, sam.Cigar{sam.NewCigarOp(sam.CigarMatch, 5)}, []byte("AGCTA"), nil, want)
+	c.Assert(err, check.Equals, nil)
+	var buf bytes.Buffer
+	w, err := NewWriter(&buf, h, 1)
+	c.Assert(err, check.Equals, nil)
+	c.Assert(w.Write(r), check.Equals, nil)
+	c.Assert(w.Close(), check.Equals, nil)
+	br, err := NewReader(&buf, 1)
+	c.Assert(err, check.Equals, nil)
+	r, err = br.Read()
+	c.Assert(err, check.Equals, nil)
+	c.Check(r.AuxFields, check.DeepEquals, want)
+}
+
 func mustAux(a sam.Aux, err error) sam.Aux {
 	if err != nil {
 		panic(err)
