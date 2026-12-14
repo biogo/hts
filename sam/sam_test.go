@@ -563,6 +563,86 @@ r005	4	ref	37	0	*	=	0	0	CAGCGGCAT	*
 	}
 }
 
+func (s *S) TestReadLineEnds(c *check.C) {
+	const (
+		header = "@SQ\tSN:ref\tLN:45\n"
+		r001   = "r001\t0\tref\t9\t30\t5M\t*\t0\t0\tAGCTA\t*"
+		r002   = "r002\t0\tref\t16\t30\t5M\t*\t0\t0\tATAGC\t*"
+	)
+	errMissing := errors.New("sam: missing SAM fields")
+	for _, test := range []struct {
+		name  string
+		sam   string
+		names []string
+		err   error
+	}{
+		{
+			name:  "newline",
+			sam:   header + r001 + "\n" + r002 + "\n",
+			names: []string{"r001", "r002"},
+		},
+		{
+			name:  "no final newline",
+			sam:   header + r001 + "\n" + r002,
+			names: []string{"r001", "r002"},
+		},
+		{
+			name: "header only and no final newline",
+			sam:  strings.TrimSuffix(header, "\n"),
+		},
+		{
+			name:  "no header and no final newline",
+			sam:   r001 + "\n" + r002,
+			names: []string{"r001", "r002"},
+		},
+		{
+			name:  "carriage return",
+			sam:   header + r001 + "\r\n" + r002 + "\r\n",
+			names: []string{"r001", "r002"},
+		},
+		{
+			name:  "carriage return and no final newline",
+			sam:   header + r001 + "\r\n" + r002,
+			names: []string{"r001", "r002"},
+		},
+		{
+			name:  "empty line",
+			sam:   header + r001 + "\n\n" + r002 + "\n",
+			names: []string{"r001"},
+			err:   errMissing,
+		},
+		{
+			name:  "final empty line",
+			sam:   header + r001 + "\n\n",
+			names: []string{"r001"},
+			err:   errMissing,
+		},
+		{
+			name:  "empty line with carriage return",
+			sam:   header + r001 + "\r\n\r\n" + r002 + "\r\n",
+			names: []string{"r001"},
+			err:   errMissing,
+		},
+	} {
+		sr, err := NewReader(strings.NewReader(test.sam))
+		c.Assert(err, check.Equals, nil, check.Commentf("%s", test.name))
+		var names []string
+		for {
+			r, err := sr.Read()
+			if err != nil {
+				if err == io.EOF {
+					err = nil
+				}
+				c.Check(err, check.DeepEquals, test.err, check.Commentf("%s", test.name))
+				break
+			}
+			names = append(names, r.Name)
+		}
+		c.Check(names, check.DeepEquals, test.names, check.Commentf("%s", test.name))
+		c.Check(sr.Header().Refs(), check.HasLen, 1, check.Commentf("%s", test.name))
+	}
+}
+
 var auxTests = []struct {
 	sam string
 

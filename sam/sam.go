@@ -43,7 +43,13 @@ func NewReader(r io.Reader) (*Reader, error) {
 	for {
 		l, err := sr.r.ReadBytes('\n')
 		if err != nil {
-			return nil, io.ErrUnexpectedEOF
+			// The last header line of a stream with no
+			// records may not end with a newline.
+			if err != io.EOF || len(l) == 0 {
+				return nil, io.ErrUnexpectedEOF
+			}
+			b = append(b, l...)
+			break
 		}
 		b = append(b, l...)
 		p, err := sr.r.Peek(1)
@@ -74,12 +80,15 @@ func (r *Reader) Header() *Header {
 // Read returns the next sam.Record in the SAM stream.
 func (r *Reader) Read() (*Record, error) {
 	b, err := r.r.ReadBytes('\n')
-	if err != nil {
+	if err != nil && (err != io.EOF || len(b) == 0) {
 		return nil, err
 	}
-	b = b[:len(b)-1]
-	if b[len(b)-1] == '\r' {
+	// The last line of the stream may not end with a newline.
+	if b[len(b)-1] == '\n' {
 		b = b[:len(b)-1]
+		if len(b) != 0 && b[len(b)-1] == '\r' {
+			b = b[:len(b)-1]
+		}
 	}
 	var rec Record
 
