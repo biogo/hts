@@ -242,7 +242,7 @@ func (r *Reference) Set(t Tag, value string) error {
 			return err
 		}
 		r.uri = uri
-		if r.uri.Scheme != "http" && r.uri.Scheme != "ftp" {
+		if r.uri.Scheme == "" {
 			r.uri.Scheme = "file"
 		}
 	default:

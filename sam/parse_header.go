@@ -274,7 +274,7 @@ func referenceLine(l []byte, bh *Header) error {
 			if err != nil {
 				return err
 			}
-			if rf.uri.Scheme != "http" && rf.uri.Scheme != "ftp" {
+			if rf.uri.Scheme == "" {
 				rf.uri.Scheme = "file"
 			}
 		default:
@@ -509,10 +509,11 @@ func programLine(l []byte, bh *Header) error {
 }
 
 func commentLine(l []byte, bh *Header) error {
-	fields := bytes.Split(l, []byte{'\t'})
-	if len(fields) < 2 {
+	// The text of a comment is everything after the first TAB,
+	// including any further TABs.
+	if len(l) < 4 || l[3] != '\t' {
 		return errBadHeader
 	}
-	bh.Comments = append(bh.Comments, string(fields[1]))
+	bh.Comments = append(bh.Comments, string(l[4:]))
 	return nil
 }
