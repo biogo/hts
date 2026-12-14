@@ -55,6 +55,10 @@ func NewIndex(fasta io.Reader) (Index, error) {
 	for sc.Scan() {
 		b := bytes.TrimSpace(sc.Bytes())
 		if len(b) == 0 {
+			// A blank line ends the sequence of a record, so
+			// only a description line may follow it.
+			wantDescLine = true
+			offset += int64(len(sc.Bytes()))
 			continue
 		}
 		if bytes.Equal(b, []byte{'>'}) {
