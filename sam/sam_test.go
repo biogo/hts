@@ -780,6 +780,45 @@ func (s *S) TestLengths(c *check.C) {
 	}
 }
 
+func (s *S) TestParseAuxEmpty(c *check.C) {
+	// Z and H values may be empty, and B arrays may have no values
+	// (SAMv1 section 1.5).
+	for _, test := range []struct {
+		text string
+		want Aux
+	}{
+		{text: "Zn:Z:", want: mustAux(NewAux(NewTag("Zn"), ""))},
+		{text: "Hn:H:", want: mustAux(NewAux(NewTag("Hn"), Hex{}))},
+		{text: "Bc:B:c", want: mustAux(NewAux(NewTag("Bc"), []int8{}))},
+		{text: "BC:B:C", want: mustAux(NewAux(NewTag("BC"), []uint8{}))},
+		{text: "Bs:B:s", want: mustAux(NewAux(NewTag("Bs"), []int16{}))},
+		{text: "BS:B:S", want: mustAux(NewAux(NewTag("BS"), []uint16{}))},
+		{text: "Bi:B:i", want: mustAux(NewAux(NewTag("Bi"), []int32{}))},
+		{text: "BI:B:I", want: mustAux(NewAux(NewTag("BI"), []uint32{}))},
+		{text: "Bf:B:f", want: mustAux(NewAux(NewTag("Bf"), []float32{}))},
+	} {
+		got, err := ParseAux([]byte(test.text))
+		c.Check(err, check.Equals, nil, check.Commentf("%s", test.text))
+		c.Check(got, check.DeepEquals, test.want, check.Commentf("%s", test.text))
+		c.Check(samAux(got).String(), check.Equals, test.text)
+	}
+
+	// These fields are not valid.
+	for _, text := range []string{
+		"Zn:Z",
+		"An:A:",
+		"In:i:",
+		"Fn:f:",
+		"Bn:B:",
+		"Bn:B:C,",
+		"Bn:B:CC",
+		"Bn:B:x",
+	} {
+		_, err := ParseAux([]byte(text))
+		c.Check(err, check.NotNil, check.Commentf("%s", text))
+	}
+}
+
 func (s *S) TestIssue32(c *check.C) {
 	sam := []byte(`@HD	VN:1.5	SO:coordinate
 @SQ	SN:name	LN:1
