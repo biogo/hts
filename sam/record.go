@@ -136,7 +136,7 @@ func (r *Record) Start() int {
 
 // Bin returns the BAM index bin of the record.
 func (r *Record) Bin() int {
-	if r.Flags&(Unmapped|MateUnmapped) == Unmapped|MateUnmapped {
+	if r.Pos == -1 {
 		return 4680 // reg2bin(-1, 0)
 	}
 	return int(internal.BinFor(r.Pos, r.End()))
