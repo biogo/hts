@@ -673,6 +673,22 @@ func (s *S) TestAux(c *check.C) {
 	}
 }
 
+func (s *S) TestHexAuxString(c *check.C) {
+	// H values are written as upper case hex digits (SAMv1 section 1.5).
+	for _, text := range []string{"XH:H:1AE301", "XH:H:1ae301"} {
+		a, err := ParseAux([]byte(text))
+		c.Assert(err, check.Equals, nil)
+		c.Check(a.Value(), check.DeepEquals, []byte{0x1a, 0xe3, 0x01})
+		c.Check(a.String(), check.Equals, "XH:H:1AE301")
+		c.Check(samAux(a).String(), check.Equals, "XH:H:1AE301")
+	}
+
+	// An empty value has no digits.
+	a := mustAux(NewAux(NewTag("XH"), Hex{}))
+	c.Check(a.String(), check.Equals, "XH:H:")
+	c.Check(samAux(a).String(), check.Equals, "XH:H:")
+}
+
 func (s *S) TestIssue26(c *check.C) {
 	fuTag := NewTag("fu")
 
