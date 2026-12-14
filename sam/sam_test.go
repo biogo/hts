@@ -1036,6 +1036,43 @@ func (s *S) TestMergeHeaders(c *check.C) {
 	}
 }
 
+func (s *S) TestHeaderTextKept(c *check.C) {
+	const text = "@HD\tVN:1.6\tSO:coordinate\n" +
+		"@SQ\tSN:a\tLN:10\tUR:https://example.org/ref.fa.gz\n" +
+		"@SQ\tSN:b\tLN:10\tUR:http://example.org/ref.fa.gz\n" +
+		"@SQ\tSN:c\tLN:10\tUR:ftp://example.org/ref.fa.gz\n" +
+		"@SQ\tSN:d\tLN:10\tUR:s3://bucket/ref.fa.gz\n" +
+		"@SQ\tSN:e\tLN:10\tUR:file:///data/ref.fa\n" +
+		"@CO\tsample\tA1\tlane 2\n" +
+		"@CO\t\n"
+	var h Header
+	c.Assert(h.UnmarshalText([]byte(text)), check.Equals, nil)
+	c.Check(h.Comments, check.DeepEquals, []string{"sample\tA1\tlane 2", ""})
+	got, err := h.MarshalText()
+	c.Assert(err, check.Equals, nil)
+	c.Check(string(got), check.Equals, text)
+
+	// A UR value without a scheme is a file system path.
+	c.Assert(h.UnmarshalText([]byte("@SQ\tSN:f\tLN:10\tUR:/data/ref.fa\n")), check.Equals, nil)
+	c.Check(h.Refs()[5].URI(), check.Equals, "file:///data/ref.fa")
+
+	// Reference.Set treats a UR value as UnmarshalText does.
+	r := h.Refs()[0]
+	for _, uri := range []string{"https://example.org/other.fa.gz", "s3://bucket/other.fa.gz", "file:///data/other.fa"} {
+		c.Assert(r.Set(uriTag, uri), check.Equals, nil)
+		c.Check(r.URI(), check.Equals, uri)
+	}
+	c.Assert(r.Set(uriTag, "/data/other.fa"), check.Equals, nil)
+	c.Check(r.URI(), check.Equals, "file:///data/other.fa")
+
+	// A comment line needs a TAB after @CO.
+	for _, text := range []string{"@CO\n", "@COsample\n"} {
+		var h Header
+		err := h.UnmarshalText([]byte(text))
+		c.Check(errors.Is(err, errBadHeader), check.Equals, true, check.Commentf("%q: %v", text, err))
+	}
+}
+
 func TestSeqAt(t *testing.T) {
 	input := "TACGTMRSVKDBWYH"
 	seq := NewSeq([]byte(input))
